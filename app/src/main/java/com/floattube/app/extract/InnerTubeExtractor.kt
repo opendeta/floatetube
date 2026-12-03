@@ -125,7 +125,9 @@ class InnerTubeExtractor(
             durationMs = durationMs,
             muxed = if (useMuxed) bestMuxed else null,
             video = if (useMuxed) null else bestVideo,
-            audio = if (useMuxed) null else bestAudio,
+            // keep the audio track even when a muxed stream wins, so "Audio only" can play
+            // just the audio track and never decode video on a weak device
+            audio = bestAudio,
             source = "innertube/$label",
         )
     }

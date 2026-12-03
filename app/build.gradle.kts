@@ -11,8 +11,8 @@ android {
         applicationId = "com.floattube.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.3.0-boom"
+        versionCode = 6
+        versionName = "1.3.1-boom"
 
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }

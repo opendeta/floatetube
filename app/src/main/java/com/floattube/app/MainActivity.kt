@@ -29,10 +29,13 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.media3.session.MediaController
-import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
+import android.provider.MediaStore
+import android.os.Environment
+import android.widget.Button
 import com.floattube.app.core.DeviceTier
-import com.floattube.app.extract.StreamSet
+import com.floattube.app.core.Diag
+import com.floattube.app.download.Downloader
 import com.floattube.app.player.PlayerActivity
 import com.floattube.app.player.PlayerService
 import com.floattube.app.prefs.DefaultAction
@@ -69,6 +72,17 @@ class MainActivity : Activity() {
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
+
+    private val downloader by lazy { Downloader(applicationContext) }
+    private var dlStatus: TextView? = null
+    private var dlBar: ProgressBar? = null
+
+    private val diagListener: (String) -> Unit = { msg ->
+        runOnUiThread {
+            headerSub.text = msg.take(90)
+            toast(msg.take(160))
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -182,10 +196,7 @@ class MainActivity : Activity() {
             Tab.HOME -> contentHost.addView(webView())
             Tab.HISTORY -> contentHost.addView(listView(settings.history(), "No watch history yet"))
             Tab.BOOKMARKS -> contentHost.addView(listView(settings.bookmarks(), "No bookmarks yet"))
-            Tab.DOWNLOADS -> contentHost.addView(infoView(
-                "Downloads\n\nComing in the next build: yt-dlp (Boom lite) downloads with ffmpeg merge, " +
-                    "saved to Movies/FloatTube. Video and audio arrive as separate streams, so merging is required."
-            ))
+            Tab.DOWNLOADS -> contentHost.addView(downloadsView())
             Tab.SETTINGS -> contentHost.addView(settingsView())
         }
     }
@@ -292,44 +303,19 @@ class MainActivity : Activity() {
 
     private fun startPlayback(videoId: String, title: String, mode: DefaultAction) {
         if (videoId.isBlank()) { toast("No video open"); return }
-        val cap = minOf(device.maxHeight, settings.maxQuality)
-        progress(true)
-        scope.launch {
-            try {
-                val set = App.instance.engines.resolve(videoId, cap)
-                if (!set.playable) { toast("Nothing playable · ${set.describe()}"); return@launch }
-                settings.pushHistory(videoId)
-                if (sendToService(set)) {
-                    headerSub.text = "Playing · ${set.describe()}"
-                    if (mode == DefaultAction.FLOATING) {
-                        startActivity(PlayerActivity.intent(this@MainActivity, startPip = true))
-                    }
-                }
-            } catch (c: CancellationException) {
-                throw c
-            } catch (t: Throwable) {
-                toast("Resolve failed: ${t.message}")
-            } finally {
-                progress(false)
-            }
+        settings.pushHistory(videoId)
+        val audioOnly = mode == DefaultAction.AUDIO
+        Diag.info("start ${if (audioOnly) "audio" else "video"} for $videoId")
+        headerSub.text = "Starting ${if (audioOnly) "audio" else "video"}…"
+        runCatching {
+            startService(PlayerService.intent(this, videoId, title, audioOnly))
+        }.onFailure {
+            Diag.log("could not start player service: ${it.message}")
+            return
         }
-    }
-
-    private fun sendToService(set: StreamSet): Boolean {
-        val c = controller ?: run { toast("Player not ready"); return false }
-        val videoUrl = set.muxed?.url ?: set.video?.url ?: return false
-        val audioUrl = if (set.muxed == null) set.audio?.url else null
-        val args = Bundle().apply {
-            putString(PlayerService.KEY_VIDEO_URL, videoUrl)
-            if (audioUrl != null) putString(PlayerService.KEY_AUDIO_URL, audioUrl)
-            putString(PlayerService.KEY_TITLE, set.title.ifBlank { getString(R.string.app_name) })
-            putString(PlayerService.KEY_ARTIST, set.source)
-            putString(PlayerService.KEY_VIDEO_ID, set.videoId)
+        if (mode == DefaultAction.FLOATING) {
+            startActivity(PlayerActivity.intent(this, startPip = false))
         }
-        return runCatching {
-            c.sendCustomCommand(SessionCommand(PlayerService.CMD_SET_STREAM, Bundle.EMPTY), args)
-            true
-        }.getOrElse { toast("Player error: ${it.message}"); false }
     }
 
     private fun connectController() {
@@ -376,6 +362,143 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(16), dp(16), dp(16))
         })
     }
+
+    private fun downloadsView(): View {
+        val cap = minOf(device.maxHeight, settings.maxQuality)
+        val ll = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(24))
+        }
+
+        ll.addView(TextView(this).apply {
+            text = "yt-dlp + ffmpeg (Boom lite) · capped at ${cap}p for this device"
+            textSize = 12f
+            setTextColor(col(R.color.ft_dim))
+        })
+
+        dlStatus = TextView(this).apply {
+            text = if (downloader.isRunning) "Downloading…" else "Idle"
+            textSize = 13f
+            setTextColor(col(R.color.ft_text))
+            setPadding(0, dp(12), 0, dp(8))
+        }
+        ll.addView(dlStatus)
+
+        dlBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            visibility = if (downloader.isRunning) View.VISIBLE else View.GONE
+        }
+        ll.addView(dlBar)
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(12), 0, dp(4))
+        }
+        row.addView(Button(this).apply {
+            text = "Download current video"
+            setOnClickListener { startDownload() }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(Button(this).apply {
+            text = "Cancel"
+            setOnClickListener {
+                downloader.cancel()
+                dlStatus?.text = "Cancelled"
+                dlBar?.visibility = View.GONE
+            }
+        })
+        ll.addView(row)
+
+        ll.addView(TextView(this).apply {
+            text = "Video and audio arrive as separate streams, so ffmpeg merges them into one mp4 " +
+                "and the result is published to Movies/FloatTube."
+            textSize = 11f
+            setTextColor(col(R.color.ft_dim))
+            setPadding(0, dp(8), 0, 0)
+        })
+
+        ll.addView(sectionHeader("Saved videos (Movies/FloatTube)"))
+        val saved = listSavedVideos()
+        if (saved.isEmpty()) {
+            ll.addView(infoRow("Nothing downloaded yet", ""))
+        } else {
+            saved.forEach { (name, size) -> ll.addView(infoRow(name, size)) }
+        }
+        return ScrollView(this).apply { addView(ll) }
+    }
+
+    private fun startDownload() {
+        val id = currentVideoId()
+        if (id.isBlank()) { toast("No video open"); return }
+        if (downloader.isRunning) { toast("A download is already running"); return }
+
+        // Android 9 and below need the legacy write permission to reach Movies/FloatTube.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 8)
+            toast("Grant storage permission, then tap download again")
+            return
+        }
+
+        val cap = minOf(device.maxHeight, settings.maxQuality)
+        dlBar?.visibility = View.VISIBLE
+        dlBar?.progress = 0
+        dlStatus?.text = "Preparing yt-dlp…"
+
+        downloader.start(
+            videoId = id,
+            maxHeight = cap,
+            onProgress = { p ->
+                runOnUiThread {
+                    dlStatus?.text = "Downloading ${p.describe()}"
+                    if (p.percent >= 0f) dlBar?.progress = p.percent.toInt()
+                }
+            },
+            onDone = { file, _ ->
+                dlBar?.visibility = View.GONE
+                dlStatus?.text = "Saved ${file.name} (${file.length() / 1024 / 1024} MB)"
+                toast("Downloaded ${file.name}")
+                selectTab(Tab.DOWNLOADS)
+            },
+            onError = { t ->
+                dlBar?.visibility = View.GONE
+                dlStatus?.text = "Failed: ${t.message}"
+                toast("Download failed: ${t.message}")
+            },
+        )
+    }
+
+    private fun listSavedVideos(): List<Pair<String, String>> = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val projection = arrayOf(
+                MediaStore.Video.Media.DISPLAY_NAME,
+                MediaStore.Video.Media.SIZE,
+            )
+            val selection = "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?"
+            val args = arrayOf("${Environment.DIRECTORY_MOVIES}/FloatTube%")
+            val out = mutableListOf<Pair<String, String>>()
+            contentResolver.query(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI, projection, selection, args, null,
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val name = c.getString(0) ?: continue
+                    val size = c.getLong(1)
+                    out += name to "${size / 1024 / 1024} MB"
+                }
+            }
+            out
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = java.io.File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
+                "FloatTube",
+            )
+            dir.listFiles()?.filter { it.isFile }
+                ?.map { it.name to "${it.length() / 1024 / 1024} MB" }
+                ?: emptyList()
+        }
+    }.getOrElse { emptyList() }
 
     private fun settingsView(): View {
         val ll = LinearLayout(this).apply {
@@ -441,6 +564,10 @@ class MainActivity : Activity() {
             settings.lowData = !settings.lowData
             selectTab(Tab.SETTINGS)
         })
+
+        ll.addView(sectionHeader("Diagnostics"))
+        ll.addView(infoRow("yt-dlp", if (com.floattube.app.extract.YtDlp.isReady()) "ready (${com.floattube.app.extract.YtDlp.version})" else "not initialised yet"))
+        ll.addView(infoRow("Last event", Diag.last.ifBlank { "none" }))
 
         ll.addView(sectionHeader("About"))
         ll.addView(infoRow("Version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"))
@@ -517,6 +644,16 @@ class MainActivity : Activity() {
         ) {
             runCatching { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7) }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Diag.addListener(diagListener)
+    }
+
+    override fun onStop() {
+        Diag.removeListener(diagListener)
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {

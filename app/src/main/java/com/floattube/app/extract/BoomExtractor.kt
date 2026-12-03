@@ -8,8 +8,6 @@ import com.farimarwat.commons.YoutubeDLRequest
 import com.farimarwat.library.YoutubeDL
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
@@ -24,30 +22,8 @@ class BoomExtractor(private val context: Context) : Extractor {
 
     override val name = "yt-dlp"
 
-    private val initMutex = Mutex()
-
-    @Volatile
-    private var ready = false
-
-    private suspend fun ensureReady() = initMutex.withLock {
-        if (ready) return@withLock
-        withTimeout(90_000) {
-            val done = CompletableDeferred<Unit>()
-            YoutubeDL.init(
-                appContext = context.applicationContext,
-                withFfmpeg = true,
-                withAria2c = false,
-                onSuccess = { done.complete(Unit) },
-                onError = { done.completeExceptionally(it) },
-            )
-            done.await()
-        }
-        ready = true
-        Log.i(TAG, "yt-dlp ready: ${runCatching { YoutubeDL.version(context) }.getOrDefault("?")}")
-    }
-
     override suspend fun resolve(videoId: String, maxHeight: Int): StreamSet {
-        ensureReady()
+        YtDlp.ensureReady(context)
         val info = withContext(Dispatchers.IO) {
             withTimeout(60_000) {
                 val deferred = CompletableDeferred<VideoInfo>()
@@ -114,7 +90,7 @@ class BoomExtractor(private val context: Context) : Extractor {
             durationMs = (info.duration.toLong() * 1000L),
             muxed = if (useMuxed) bestMuxed?.let(::toStream) else null,
             video = if (useMuxed) null else bestVideo?.let(::toStream),
-            audio = if (useMuxed) null else bestAudio?.let(::toStream),
+            audio = bestAudio?.let(::toStream),
             source = "yt-dlp",
         )
     }
