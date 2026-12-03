@@ -12,6 +12,7 @@ enum class StreamKind { VIDEO, AUDIO, MUXED }
 data class Stream(
     val url: String,
     val kind: StreamKind,
+    val width: Int,
     val height: Int,
     val mime: String,
     val vcodec: String,
@@ -20,6 +21,19 @@ data class Stream(
     val itag: Int,
     val contentLength: Long,
 ) {
+    /**
+     * Quality axis for the device cap. YouTube labels a *portrait* video by its SHORT side:
+     * a "360p" Short is 360x640, so its height (640) must not be compared against a 360 cap.
+     */
+    val quality: Int
+        get() = when {
+            width > 0 && height > 0 -> minOf(width, height)
+            height > 0 -> height
+            else -> 0
+        }
+
+    val isPortrait: Boolean get() = width > 0 && height > width
+
     val isAudioOnly: Boolean get() = kind == StreamKind.AUDIO
     val isMuxed: Boolean get() = kind == StreamKind.MUXED
     val isVideoOnly: Boolean get() = kind == StreamKind.VIDEO
@@ -38,11 +52,19 @@ data class StreamSet(
 ) {
     val playable: Boolean get() = muxed != null || video != null
 
-    fun describe(): String = when {
-        muxed != null -> "${muxed.height}p muxed · $source"
-        video != null && audio != null -> "${video.height}p + audio · $source"
-        video != null -> "${video.height}p (no audio) · $source"
-        else -> "nothing playable"
+    fun describe(): String {
+        val s = muxed ?: video
+        val shape = when {
+            s == null -> ""
+            s.isPortrait -> " portrait ${s.width}x${s.height}"
+            else -> " ${s.width}x${s.height}"
+        }
+        return when {
+            muxed != null -> "${muxed.quality}p muxed$shape · $source"
+            video != null && audio != null -> "${video.quality}p + audio$shape · $source"
+            video != null -> "${video.quality}p (no audio)$shape · $source"
+            else -> "nothing playable"
+        }
     }
 }
 

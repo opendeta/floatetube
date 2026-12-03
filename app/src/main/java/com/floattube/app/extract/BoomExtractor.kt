@@ -53,6 +53,7 @@ class BoomExtractor(private val context: Context) : Extractor {
                 f.height > 0 -> StreamKind.VIDEO
                 else -> StreamKind.AUDIO
             },
+            width = f.width,
             height = f.height,
             mime = if (f.ext == "webm") "video/webm" else "video/mp4",
             vcodec = f.vcodec ?: "none",
@@ -62,14 +63,19 @@ class BoomExtractor(private val context: Context) : Extractor {
             contentLength = if (f.fileSize > 0) f.fileSize else f.fileSizeApproximate,
         )
 
-        val inBudget = formats.filter { usable(it) && it.height in 1..maxHeight }
+        fun quality(f: VideoFormat): Int = when {
+            f.width > 0 && f.height > 0 -> minOf(f.width, f.height)
+            else -> f.height
+        }
+
+        val inBudget = formats.filter { usable(it) && quality(it) in 1..maxHeight }
 
         val bestMuxed = inBudget.filter { muxed(it) }
-            .sortedWith(compareBy({ if (it.ext == "mp4") 0 else 1 }, { -it.height }))
+            .sortedWith(compareBy({ if (it.ext == "mp4") 0 else 1 }, { -quality(it) }))
             .firstOrNull()
 
         val bestVideo = inBudget.filter { videoOnly(it) }
-            .sortedWith(compareBy({ if (it.ext == "mp4") 0 else 1 }, { -it.height }))
+            .sortedWith(compareBy({ if (it.ext == "mp4") 0 else 1 }, { -quality(it) }))
             .firstOrNull()
 
         val bestAudio = formats.filter { usable(it) && audioOnly(it) }
@@ -77,10 +83,11 @@ class BoomExtractor(private val context: Context) : Extractor {
             .firstOrNull()
 
         if (bestMuxed == null && bestVideo == null) {
-            throw ExtractorException("no format within ${maxHeight}p (yt-dlp offered ${formats.size})")
+            val seen = formats.joinToString { "${it.width}x${it.height}" }.take(120)
+            throw ExtractorException("no format within ${maxHeight}p (yt-dlp offered ${formats.size}: $seen)")
         }
 
-        val useMuxed = bestMuxed != null && (bestVideo == null || bestMuxed.height >= bestVideo.height)
+        val useMuxed = bestMuxed != null && (bestVideo == null || quality(bestMuxed) >= quality(bestVideo))
 
         return StreamSet(
             videoId = videoId,

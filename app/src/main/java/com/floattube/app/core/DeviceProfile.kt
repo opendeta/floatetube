@@ -33,7 +33,11 @@ class DeviceProfile(
     /** ExoPlayer safety net: even a hand-fed 1080p URL cannot exceed the tier budget. */
     fun applyToTrackSelection(params: androidx.media3.common.TrackSelectionParameters.Builder):
         androidx.media3.common.TrackSelectionParameters.Builder =
-        params.setMaxVideoSize(maxHeight, Int.MAX_VALUE).setMaxVideoBitrate(if (tier == DeviceTier.WEAK) 2_500_000 else Int.MAX_VALUE)
+        // A "360p" portrait video is 360x640, so a max-height of 360 would reject it outright and
+        // show a black screen. Use a square box of 2x the cap: 360p landscape (640x360) and 360p
+        // portrait (360x640) both fit, while 720p (1280x720) and up stay blocked.
+        params.setMaxVideoSize(maxHeight * 2, maxHeight * 2)
+            .setMaxVideoBitrate(if (tier == DeviceTier.WEAK) 2_500_000 else Int.MAX_VALUE)
 
     val label: String
         get() = if (tier == DeviceTier.WEAK) "Weak · ${totalRamMb / 1024} GB · max ${maxHeight}p"

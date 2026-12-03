@@ -108,18 +108,18 @@ class InnerTubeExtractor(
             )
         }
 
-        val videos = all.filter { it.isVideoOnly && it.height in 1..maxHeight }
+        val videos = all.filter { it.isVideoOnly && it.quality in 1..maxHeight }
         val audios = all.filter { it.isAudioOnly }
-        val muxed = all.filter { it.isMuxed && it.height in 1..maxHeight }
+        val muxed = all.filter { it.isMuxed && it.quality in 1..maxHeight }
 
-        val bestMuxed = muxed.sortedWith(compareBy({ if (it.mime.contains("mp4")) 0 else 1 }, { -it.height })).firstOrNull()
-        val bestVideo = videos.sortedWith(compareBy({ if (it.vcodec.startsWith("avc")) 0 else 1 }, { -it.height })).firstOrNull()
+        val bestMuxed = muxed.sortedWith(compareBy({ if (it.mime.contains("mp4")) 0 else 1 }, { -it.quality })).firstOrNull()
+        val bestVideo = videos.sortedWith(compareBy({ if (it.vcodec.startsWith("avc")) 0 else 1 }, { -it.quality })).firstOrNull()
         val bestAudio = audios.sortedWith(compareBy({ if (it.mime.contains("mp4")) 0 else 1 }, { -it.bitrate })).firstOrNull()
 
         // Prefer a single muxed stream (one decoder = lowest RAM) *only* when it is at least as
         // tall as the best video-only stream. Otherwise merging wins, so strong devices are not
         // silently pinned to 360p just because itag 18 exists.
-        val useMuxed = bestMuxed != null && (bestVideo == null || bestMuxed.height >= bestVideo.height)
+        val useMuxed = bestMuxed != null && (bestVideo == null || bestMuxed.quality >= bestVideo.quality)
 
         return StreamSet(
             videoId = videoId,
@@ -143,6 +143,7 @@ class InnerTubeExtractor(
             if (url.isBlank()) continue
 
             val mime = o.optString("mimeType")
+            val width = o.optInt("width", 0)
             val height = o.optInt("height", 0)
             val codecs = codecsOf(mime)
 
@@ -163,6 +164,7 @@ class InnerTubeExtractor(
             out += Stream(
                 url = url,
                 kind = kind,
+                width = width,
                 height = height,
                 mime = mime,
                 vcodec = vcodec,
@@ -174,7 +176,10 @@ class InnerTubeExtractor(
         }
     }
 
-    private fun clients(): List<ClientCfg> = listOf(vrClient(), iosClient(), androidClient())
+    // IOS and ANDROID both answer HTTP 400 "Precondition check failed" on the current InnerTube
+    // endpoints (verified), and TV/MWEB come back playability=ERROR. Only VR is well-formed, so it
+    // is the fast path and yt-dlp is the fallback — no point paying for guaranteed failures.
+    private fun clients(): List<ClientCfg> = listOf(vrClient())
 
     private fun vrClient(): ClientCfg {
         val version = "1.61.48"
@@ -193,42 +198,6 @@ class InnerTubeExtractor(
             .put("timeZone", "UTC")
             .put("utcOffsetMinutes", 0)
         return ClientCfg("vr", INNERTUBE_KEY, ua, "28", json)
-    }
-
-    /** IOS still hands back plain urls and is a good third opinion when VR is throttled. */
-    private fun iosClient(): ClientCfg {
-        val version = "19.45.4"
-        val ua = "com.google.ios.youtube/$version (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)"
-        val json = JSONObject()
-            .put("clientName", "IOS")
-            .put("clientVersion", version)
-            .put("deviceMake", "Apple")
-            .put("deviceModel", "iPhone16,2")
-            .put("osName", "iPhone")
-            .put("osVersion", "18.1.0.22B83")
-            .put("userAgent", ua)
-            .put("hl", "en")
-            .put("gl", "US")
-            .put("timeZone", "UTC")
-            .put("utcOffsetMinutes", 0)
-        return ClientCfg("ios", INNERTUBE_KEY, ua, "5", json)
-    }
-
-    private fun androidClient(): ClientCfg {
-        val version = "19.44.38"
-        val ua = "com.google.android.youtube/$version (Linux; U; Android 12; GB) gzip"
-        val json = JSONObject()
-            .put("clientName", "ANDROID")
-            .put("clientVersion", version)
-            .put("androidSdkVersion", 32)
-            .put("osName", "Android")
-            .put("osVersion", "12")
-            .put("userAgent", ua)
-            .put("hl", "en")
-            .put("gl", "US")
-            .put("timeZone", "UTC")
-            .put("utcOffsetMinutes", 0)
-        return ClientCfg("android", INNERTUBE_KEY, ua, "3", json)
     }
 
     companion object {
