@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ft_accent">#ffff2d55</color>
+    <color name="ft_bg">#ffffffff</color>
+    <color name="ft_card">#ffffffff</color>
+    <color name="ft_dim">#ff5f5f5f</color>
+    <color name="ft_divider">#ffdddddd</color>
+    <color name="ft_surface">#fff2f2f2</color>
+    <color name="ft_text">#ff0f0f0f</color>
+    <color name="ic_launcher_background">#ff2d55</color>
+</resources>

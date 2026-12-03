@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FloatTube</string>
+    <string name="cmd_audio_only">Audio only</string>
+    <string name="cmd_close">Close</string>
+    <string name="cmd_floating">Floating</string>
+    <string name="notif_channel_name">Playback</string>
+    <string name="ft_engine_auto">Auto — fast, then robust</string>
+    <string name="ft_engine_fast">InnerTube only (fastest)</string>
+    <string name="ft_engine_robust">yt-dlp only (most compatible)</string>
+</resources>

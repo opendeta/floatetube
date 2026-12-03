@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ft_accent">#ffff2d55</color>
+    <color name="ft_bg">#ff0f0f0f</color>
+    <color name="ft_card">#ff1c1c1e</color>
+    <color name="ft_dim">#ffa0a0a0</color>
+    <color name="ft_divider">#ff2c2c2e</color>
+    <color name="ft_surface">#ff1c1c1e</color>
+    <color name="ft_text">#fff5f5f5</color>
+</resources>
