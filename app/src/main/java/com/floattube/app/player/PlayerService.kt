@@ -1,8 +1,13 @@
 package com.floattube.app.player
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -23,6 +28,7 @@ import com.floattube.app.core.DeviceTier
 import com.floattube.app.core.Diag
 import com.floattube.app.extract.Stream
 import com.floattube.app.extract.StreamSet
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -54,6 +60,8 @@ class PlayerService : MediaSessionService() {
     private var resolveJob: Job? = null
 
     private var currentSet: StreamSet? = null
+    private var pendingVideoId: String? = null
+    private var foregroundPrepared = false
     private var currentAudioOnly = false
     private var attempt: Attempt? = null
     private var triedMerge = false
@@ -98,7 +106,10 @@ class PlayerService : MediaSessionService() {
                     else -> "?$playbackState"
                 }
                 Diag.info("player state=$name attempt=$attempt")
-                if (playbackState == Player.STATE_READY) triedMerge = false
+                if (playbackState == Player.STATE_READY) {
+                    triedMerge = false
+                    stopPreparingForeground()
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -120,7 +131,13 @@ class PlayerService : MediaSessionService() {
             val videoId = intent.getStringExtra(EXTRA_VIDEO_ID).orEmpty()
             val audioOnly = intent.getBooleanExtra(EXTRA_AUDIO_ONLY, false)
             val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
-            if (videoId.isNotBlank()) startPlayback(videoId, title, audioOnly)
+            if (videoId.isNotBlank()) {
+                // Foreground *before* the first await: on low-RAM 32-bit devices the OS reaps a
+                // plain background service while we resolve, which cancelled the coroutine
+                // ("StandaloneCoroutine was cancelled") and left the player empty.
+                enterPreparingForeground(title)
+                startPlayback(videoId, title, audioOnly)
+            }
         } else if (intent?.action == ACTION_STOP) {
             exo.stop()
             stopSelf()
@@ -129,6 +146,11 @@ class PlayerService : MediaSessionService() {
     }
 
     private fun startPlayback(videoId: String, title: String, audioOnly: Boolean) {
+        if (pendingVideoId == videoId && resolveJob?.isActive == true) {
+            Diag.info("already resolving $videoId, ignoring duplicate request")
+            return
+        }
+        pendingVideoId = videoId
         resolveJob?.cancel()
         currentAudioOnly = audioOnly
         triedMerge = false
@@ -150,8 +172,14 @@ class PlayerService : MediaSessionService() {
                     return@launch
                 }
                 playBest(set, audioOnly)
+            } catch (c: CancellationException) {
+                // Superseded by a newer request, or the service is going away: not an error.
+                Diag.info("resolve cancelled for $videoId")
             } catch (t: Throwable) {
                 Diag.log("resolve failed: ${t.message}")
+                stopPreparingForeground()
+            } finally {
+                if (pendingVideoId == videoId) pendingVideoId = null
             }
         }
     }
@@ -238,6 +266,34 @@ class PlayerService : MediaSessionService() {
             )
             .build()
 
+    private fun enterPreparingForeground(title: String) {
+        if (foregroundPrepared) return
+        val nm = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_PREP, "Preparing playback", NotificationManager.IMPORTANCE_LOW),
+            )
+        }
+        val notification: Notification = NotificationCompat.Builder(this, CHANNEL_PREP)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle(title.ifBlank { "FloatTube" })
+            .setContentText("Resolving stream…")
+            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+        runCatching { startForeground(NOTIF_PREP, notification) }
+            .onFailure { Diag.info("startForeground failed: ${it.message}") }
+        foregroundPrepared = true
+    }
+
+    private fun stopPreparingForeground() {
+        if (!foregroundPrepared) return
+        foregroundPrepared = false
+        // MediaSessionService posts its own media notification when playback starts; if we fail
+        // before that, drop ours and let the service stop.
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -246,6 +302,7 @@ class PlayerService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        if (resolveJob?.isActive == true) Diag.info("service destroyed during resolve")
         resolveJob?.cancel()
         scope.cancel()
         session?.run {
@@ -262,6 +319,9 @@ class PlayerService : MediaSessionService() {
         const val EXTRA_VIDEO_ID = "videoId"
         const val EXTRA_TITLE = "title"
         const val EXTRA_AUDIO_ONLY = "audioOnly"
+
+        private const val CHANNEL_PREP = "floattube_preparing"
+        private const val NOTIF_PREP = 1001
 
         private const val UA =
             "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12; GB) gzip"

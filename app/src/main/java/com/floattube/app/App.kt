@@ -1,6 +1,7 @@
 package com.floattube.app
 
 import android.app.Application
+import com.floattube.app.core.Diag
 import com.floattube.app.core.DeviceProfile
 import com.floattube.app.extract.EngineRouter
 import com.floattube.app.prefs.Settings
@@ -17,6 +18,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        Diag.init(this)
         settings = Settings(this)
         device = DeviceProfile.detect(this)
         engines = EngineRouter(this)

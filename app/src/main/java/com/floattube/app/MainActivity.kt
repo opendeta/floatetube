@@ -568,6 +568,7 @@ class MainActivity : Activity() {
         ll.addView(sectionHeader("Diagnostics"))
         ll.addView(infoRow("yt-dlp", if (com.floattube.app.extract.YtDlp.isReady()) "ready (${com.floattube.app.extract.YtDlp.version})" else "not initialised yet"))
         ll.addView(infoRow("Last event", Diag.last.ifBlank { "none" }))
+        ll.addView(settingRow("Share diagnostics", "log file") { shareDiagnostics() })
 
         ll.addView(sectionHeader("About"))
         ll.addView(infoRow("Version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"))
@@ -617,6 +618,32 @@ class MainActivity : Activity() {
                 onPick(which); d.dismiss(); selectTab(Tab.SETTINGS)
             }
             .show()
+    }
+
+    private fun shareDiagnostics() {
+        val text = buildString {
+            appendLine("FloatTube diagnostics")
+            appendLine("version: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            appendLine("device: ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+            appendLine("abi: ${Build.SUPPORTED_ABIS.joinToString()}")
+            appendLine("tier: ${device.label}")
+            appendLine("engine: ${settings.engine}")
+            appendLine("yt-dlp: ${com.floattube.app.extract.YtDlp.version}")
+            appendLine("---- log ----")
+            appendLine(Diag.readAll().takeLast(20000))
+        }
+        runCatching {
+            startActivity(
+                Intent.createChooser(
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "FloatTube diagnostics")
+                        putExtra(Intent.EXTRA_TEXT, text)
+                    },
+                    "Share diagnostics",
+                ),
+            )
+        }.onFailure { toast("Nothing to share yet") }
     }
 
     private fun toggleBookmark(videoId: String) {
