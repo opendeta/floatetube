@@ -280,6 +280,9 @@ class PlayerService : MediaSessionService() {
             .setContentText("Resolving stream…")
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            // visibly ticking, so a slow yt-dlp resolve never looks like a dead spinner
+            .setUsesChronometer(true)
+            .setWhen(System.currentTimeMillis())
             .build()
         runCatching { startForeground(NOTIF_PREP, notification) }
             .onFailure { Diag.info("startForeground failed: ${it.message}") }

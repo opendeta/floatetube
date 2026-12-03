@@ -7,6 +7,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import com.floattube.app.core.Diag
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
@@ -50,6 +51,7 @@ class InnerTubeExtractor(
             } catch (t: Throwable) {
                 last = t
                 Log.w(TAG, "${cfg.label} failed for $videoId: ${t.message}")
+                Diag.info("innertube/${cfg.label} failed: ${t.message}")
             }
         }
         throw ExtractorException("InnerTube could not resolve $videoId (${last?.message})", last)
@@ -172,7 +174,7 @@ class InnerTubeExtractor(
         }
     }
 
-    private fun clients(): List<ClientCfg> = listOf(vrClient(), androidClient())
+    private fun clients(): List<ClientCfg> = listOf(vrClient(), iosClient(), androidClient())
 
     private fun vrClient(): ClientCfg {
         val version = "1.61.48"
@@ -191,6 +193,25 @@ class InnerTubeExtractor(
             .put("timeZone", "UTC")
             .put("utcOffsetMinutes", 0)
         return ClientCfg("vr", INNERTUBE_KEY, ua, "28", json)
+    }
+
+    /** IOS still hands back plain urls and is a good third opinion when VR is throttled. */
+    private fun iosClient(): ClientCfg {
+        val version = "19.45.4"
+        val ua = "com.google.ios.youtube/$version (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)"
+        val json = JSONObject()
+            .put("clientName", "IOS")
+            .put("clientVersion", version)
+            .put("deviceMake", "Apple")
+            .put("deviceModel", "iPhone16,2")
+            .put("osName", "iPhone")
+            .put("osVersion", "18.1.0.22B83")
+            .put("userAgent", ua)
+            .put("hl", "en")
+            .put("gl", "US")
+            .put("timeZone", "UTC")
+            .put("utcOffsetMinutes", 0)
+        return ClientCfg("ios", INNERTUBE_KEY, ua, "5", json)
     }
 
     private fun androidClient(): ClientCfg {

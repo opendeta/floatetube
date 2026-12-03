@@ -6,6 +6,9 @@ import com.farimarwat.commons.VideoFormat
 import com.farimarwat.commons.VideoInfo
 import com.farimarwat.commons.YoutubeDLRequest
 import com.farimarwat.library.YoutubeDL
+import com.floattube.app.App
+import com.floattube.app.core.DeviceTier
+import com.floattube.app.core.Diag
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,23 +27,18 @@ class BoomExtractor(private val context: Context) : Extractor {
 
     override suspend fun resolve(videoId: String, maxHeight: Int): StreamSet {
         YtDlp.ensureReady(context)
-        val info = withContext(Dispatchers.IO) {
-            withTimeout(60_000) {
-                val deferred = CompletableDeferred<VideoInfo>()
-                val request = YoutubeDLRequest("https://www.youtube.com/watch?v=$videoId")
-                    .addOption("--no-playlist")
-                    .addOption("--no-warnings")
-                    .addOption("--no-progress")
-                YoutubeDL.getInfo(
-                    request,
-                    onSuccess = { deferred.complete(it) },
-                    onError = { deferred.completeExceptionally(it) },
-                )
-                deferred.await()
-            }
-        }
+        val weak = App.instance.device.tier == DeviceTier.WEAK
 
-        val formats = info.formats ?: arrayListOf()
+        // On a weak device yt-dlp's default client list walks web -> bot check -> ... and took
+        // ~59 s on a 1 GB phone. Forcing android_vr returns a single 360p muxed format in <1 s,
+        // which is exactly what a 360p-capped device wants. Strong devices keep the full list.
+        var info = fetch(videoId, forceFastClient = weak)
+        var formats = info.formats ?: arrayListOf()
+        if (formats.isEmpty() && weak) {
+            Diag.info("android_vr gave 0 formats, retrying with default clients")
+            info = fetch(videoId, forceFastClient = false)
+            formats = info.formats ?: arrayListOf()
+        }
         if (formats.isEmpty()) throw ExtractorException("yt-dlp returned 0 formats")
 
         fun usable(f: VideoFormat) = !f.url.isNullOrBlank()
@@ -94,6 +92,29 @@ class BoomExtractor(private val context: Context) : Extractor {
             source = "yt-dlp",
         )
     }
+
+    private suspend fun fetch(videoId: String, forceFastClient: Boolean): VideoInfo =
+        withContext(Dispatchers.IO) {
+            withTimeout(90_000) {
+                val deferred = CompletableDeferred<VideoInfo>()
+                val request = YoutubeDLRequest("https://www.youtube.com/watch?v=$videoId")
+                    .addOption("--no-playlist")
+                    .addOption("--no-warnings")
+                    .addOption("--no-progress")
+                    .addOption("--retries", 1)
+                    .addOption("--fragment-retries", 1)
+                    .addOption("--socket-timeout", 10)
+                if (forceFastClient) {
+                    request.addOption("--extractor-args", "youtube:player_client=android_vr")
+                }
+                YoutubeDL.getInfo(
+                    request,
+                    onSuccess = { deferred.complete(it) },
+                    onError = { deferred.completeExceptionally(it) },
+                )
+                deferred.await()
+            }
+        }
 
     companion object {
         private const val TAG = "FloatTube/Boom"

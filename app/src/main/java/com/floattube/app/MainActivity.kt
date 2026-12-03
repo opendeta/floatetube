@@ -542,8 +542,15 @@ class MainActivity : Activity() {
                 arrayOf(getString(R.string.ft_engine_auto), getString(R.string.ft_engine_fast), getString(R.string.ft_engine_robust)),
                 EngineMode.entries.indexOf(settings.engine)) { i ->
                 settings.engine = EngineMode.entries[i]
+                if (settings.engine == EngineMode.ROBUST && device.tier == DeviceTier.WEAK) {
+                    toast("yt-dlp only: first run costs ~40 s on this device (AUTO is much faster)")
+                }
             }
         })
+
+        if (settings.engine == EngineMode.ROBUST && device.tier == DeviceTier.WEAK) {
+            ll.addView(infoRow("⚠ yt-dlp only on a 1 GB device", "slow"))
+        }
 
         ll.addView(sectionHeader("Device"))
         ll.addView(infoRow("Tier", device.tier.name.lowercase()))
